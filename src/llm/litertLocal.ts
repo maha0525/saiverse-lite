@@ -98,6 +98,13 @@ function toLiteRtMessage(message: ProviderMessage): LiteRtMessage {
       tool_calls: message.toolCalls.map(toLiteRtToolCall),
     };
   }
+  // The on-device engine takes text only. Say an image was attached rather
+  // than dropping it silently, so the model (and the log) know something is
+  // missing from what it can see.
+  if ((message.images?.length ?? 0) > 0) {
+    const note = `[画像が${message.images!.length}枚添付されています（端末内モデルでは表示できません）]`;
+    return { role: message.role, content: message.content ? `${message.content}\n${note}` : note };
+  }
   return { role: message.role, content: message.content };
 }
 

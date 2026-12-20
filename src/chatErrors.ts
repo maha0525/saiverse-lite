@@ -1,4 +1,4 @@
-import { ProviderHttpError } from "./llm/types";
+import { CacheUnsupportedError, ProviderHttpError } from "./llm/types";
 
 export type ChatOperation = "send" | "regenerate";
 
@@ -150,6 +150,24 @@ export function presentChatError(error: unknown, fallbackOperation: ChatOperatio
         detail,
       };
     }
+  }
+
+  if (original instanceof CacheUnsupportedError) {
+    // Not congestion and not a temporary failure: the model cannot take an
+    // explicit cache at all (Gemini 4 series and friends are implicit-cache
+    // only). Waiting or retrying the same request cannot fix it - turning the
+    // toggle off can, and the provider already skips the cache for this model
+    // for the rest of the session.
+    const named = original.model ? `モデル「${original.model}」` : "選んでいるモデル";
+    return {
+      title: "このモデルはキャッシュ機能に対応していません",
+      message: withState(
+        `${named}は明示的キャッシュ（cachedContent）に対応していないため、${original.provider}が応答を返しませんでした。混雑や一時的な障害ではありません。`
+        + `設定画面で「Gemini 自動キャッシュ」をオフにすると送信できます（オフでもGoogle側の自動キャッシュは働きます）。このセッションでは次回から自動でキャッシュなし送信に切り替わります。`,
+        state,
+      ),
+      detail,
+    };
   }
 
   if (original instanceof PersonaImportingError) {

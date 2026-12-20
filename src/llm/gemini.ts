@@ -1,7 +1,7 @@
 import { randomId, type ProviderConfig, type ToolId } from "../domain";
 import { fetchWithRetry, type RetryNotice } from "./retry";
 import { readSse, safeJson } from "./sse";
-import { assertOk, type CompletionRequest, type CompletionResult, type ImageGenerationResult, type LlmProvider, type ProviderEvent, type ProviderMessage, type ProviderRequest } from "./types";
+import { assertOk, CacheUnsupportedError, ProviderHttpError, type CompletionRequest, type CompletionResult, type ImageGenerationResult, type LlmProvider, type ProviderEvent, type ProviderMessage, type ProviderRequest } from "./types";
 
 interface GeminiPart { [key: string]: unknown }
 interface GeminiContent { role: "user" | "model"; parts: GeminiPart[] }
@@ -44,7 +44,13 @@ function geminiMessages(messages: ProviderMessage[], memoryContext: string): Gem
       continue;
     }
     lastCallWasReplayable = false;
-    result.push({ role: message.role === "assistant" ? "model" : "user", parts: [{ text: message.content }] });
+    const images = message.images ?? [];
+    const parts: GeminiPart[] = [];
+    if (message.content || images.length === 0) parts.push({ text: message.content });
+    for (const image of images) {
+      parts.push({ inlineData: { mimeType: image.mimeType, data: image.data } });
+    }
+    result.push({ role: message.role === "assistant" ? "model" : "user", parts });
   }
   return result;
 }
@@ -73,6 +79,28 @@ function approxTokens(systemPrompt: string, contents: GeminiContent[]): number {
   return Math.floor((systemPrompt.length + JSON.stringify(contents).length) / 4);
 }
 
+/**
+ * Models whose provider documents implicit caching only: explicit caching
+ * (`caches.create` / `cachedContent`) is not among their supported actions.
+ * The Gemini 4 series is the known case (the body's model definitions carry
+ * `cache.explicit_supported: false` for it, on the strength of Google's own
+ * docs and the Models API). Trying to create a cache for one is refused every
+ * time, so the attempt itself is the bug: these models run on the implicit
+ * cache alone, which needs no opt-in.
+ */
+export function explicitCacheUnsupportedForModel(model: string): boolean {
+  return /(^|[^a-z0-9])gemini-4($|[^a-z0-9])/i.test(model);
+}
+
+/** Models this session learned refuse cache creation, whatever their name. */
+const learnedCacheUnsupported = new Set<string>();
+
+/** True when an error says the request's cache reference was the problem. */
+function isCacheRefusal(status: number, responseBody: string): boolean {
+  return (status === 400 || status === 403 || status === 404)
+    && /cachedcontent/i.test(responseBody);
+}
+
 export class GeminiProvider implements LlmProvider {
   readonly supportsStructuredOutput = true;
 
@@ -83,6 +111,12 @@ export class GeminiProvider implements LlmProvider {
 
   private async createCache(request: ProviderRequest, prefix: GeminiContent[]): Promise<string | null> {
     if (!this.config.geminiAutoCache || approxTokens(request.systemPrompt, prefix) < 1024 || prefix.length === 0) return null;
+    if (explicitCacheUnsupportedForModel(request.model) || learnedCacheUnsupported.has(request.model)) {
+      // Implicit caching still applies on the provider side; only the
+      // explicit create is skipped, exactly as the body handles these models.
+      console.log("[SAIVerse Lite][Gemini cache] model does not support explicit cache; implicit only", { model: request.model });
+      return null;
+    }
     try {
       const response = await fetch(this.api("cachedContents"), {
         method: "POST",
@@ -98,7 +132,15 @@ export class GeminiProvider implements LlmProvider {
         signal: request.signal ?? null,
       });
       if (!response.ok) {
-        console.log("[SAIVerse Lite][Gemini cache] create failed; inline fallback", { status: response.status });
+        const bodyText = await response.text().catch(() => "");
+        if (isCacheRefusal(response.status, bodyText)) {
+          // A model that refuses creation will refuse it every turn. Remember
+          // it for the session instead of paying the doomed round-trip again.
+          learnedCacheUnsupported.add(request.model);
+          console.log("[SAIVerse Lite][Gemini cache] create refused as unsupported; implicit only from now on", { model: request.model, status: response.status });
+        } else {
+          console.log("[SAIVerse Lite][Gemini cache] create failed; inline fallback", { status: response.status });
+        }
         return null;
       }
       const payload = await response.json() as { name?: string };
@@ -137,7 +179,18 @@ export class GeminiProvider implements LlmProvider {
         body: JSON.stringify(body),
         signal: request.signal ?? null,
       }, request.onRetry ? { onRetry: request.onRetry } : undefined);
-      await assertOk(response, this.config.label, request.model);
+      try {
+        await assertOk(response, this.config.label, request.model);
+      } catch (error) {
+        // A rejection of the cache reference is a capability mismatch, not a
+        // transient failure: reclassify it so the chat layer can name it,
+        // instead of the generic error the retry ladder ends in.
+        if (cacheName && error instanceof ProviderHttpError && isCacheRefusal(error.status, error.responseBody)) {
+          learnedCacheUnsupported.add(request.model);
+          throw new CacheUnsupportedError(this.config.label, request.model, error);
+        }
+        throw error;
+      }
       for await (const event of readSse(response)) {
         const parsed = safeJson(event.data);
         if (!parsed) continue;

@@ -5,6 +5,7 @@ import {
   assertOk,
   closeJsonSchema,
   ProviderHttpError,
+  providerImageDataUrl,
   StructuredOutputRefusedError,
   type CompletionRequest,
   type CompletionResult,
@@ -34,6 +35,16 @@ function openAiMessage(message: ProviderMessage): Record<string, unknown> {
       })),
     };
   }
+  const images = message.images ?? [];
+  if (images.length > 0) {
+    return {
+      role: message.role,
+      content: [
+        ...(message.content ? [{ type: "text", text: message.content }] : []),
+        ...images.map((image) => ({ type: "image_url", image_url: { url: providerImageDataUrl(image) } })),
+      ],
+    };
+  }
   return { role: message.role, content: message.content };
 }
 
@@ -60,6 +71,17 @@ function responseInputItems(request: Pick<ProviderRequest, "memoryContext" | "me
   if (request.memoryContext) input.push({ role: "user", content: request.memoryContext });
   for (const message of request.messages) {
     if (message.role === "user") {
+      const images = message.images ?? [];
+      if (images.length > 0) {
+        input.push({
+          role: "user",
+          content: [
+            ...(message.content ? [{ type: "input_text", text: message.content }] : []),
+            ...images.map((image) => ({ type: "input_image", image_url: providerImageDataUrl(image) })),
+          ],
+        });
+        continue;
+      }
       input.push({ role: "user", content: message.content });
       continue;
     }

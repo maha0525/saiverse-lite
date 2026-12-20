@@ -26,9 +26,10 @@ export class MockProvider implements LlmProvider {
       };
       return;
     }
+    const imageNote = (last?.images?.length ?? 0) > 0 ? `（画像${last!.images!.length}枚を受け取りました）` : "";
     const response = toolResult
       ? `記憶を確認したよ。${toolResult.content}`
-      : `モック応答: ${last?.content ?? "こんにちは"}`;
+      : `モック応答: ${last?.content ?? "こんにちは"}${imageNote}`;
     for (const chunk of response.match(/.{1,8}/gs) ?? [response]) {
       await Promise.resolve();
       yield { type: "text", text: chunk };

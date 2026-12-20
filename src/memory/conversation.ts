@@ -1,5 +1,5 @@
 import { createChatMessage, type ChatMessage, type NewChatMessage } from "../domain";
-import type { ProviderMessage } from "../llm/types";
+import { providerImageFromDataUrl, type ProviderImage, type ProviderMessage } from "../llm/types";
 import type { LiteRepository, PersonaRecordState } from "../storage/repository";
 import { formatTimestampSeconds } from "./entries";
 import { noticeMessage, redactPassphrase, redactValue } from "./notices";
@@ -57,6 +57,24 @@ export function imageLabel(item: Record<string, unknown>): string {
   return `[画像: ${String(item.uri ?? item.path)}]`;
 }
 
+/**
+ * The images the user attached in the composer (`metadata.attachments`).
+ * Unlike pack images these carry their bytes as a data URL, so the model can
+ * actually see them; entries that are not image data URLs are dropped.
+ */
+export function attachmentImages(metadata: Record<string, unknown>): ProviderImage[] {
+  const attachments = Array.isArray(metadata.attachments) ? metadata.attachments : [];
+  const images: ProviderImage[] = [];
+  for (const item of attachments) {
+    if (typeof item !== "object" || item === null) continue;
+    const dataUrl = (item as Record<string, unknown>).dataUrl;
+    if (typeof dataUrl !== "string") continue;
+    const image = providerImageFromDataUrl(dataUrl);
+    if (image && image.mimeType.toLowerCase().startsWith("image/")) images.push(image);
+  }
+  return images;
+}
+
 /** body: llm_clients/system_notice.py `system_notice_media_note`, fixed by the row so the same record sends the same text. */
 function imageNotes(metadata: Record<string, unknown>): string[] {
   return imageEntries(metadata).map((item) => {
@@ -85,9 +103,11 @@ export function presentRows(rows: ChatMessage[], passphrase: string): ProviderMe
     } else if (row.role === "assistant" && row.metadata.aspect === "autonomous") {
       messages.push(noticeMessage(autonomousRecord(row.content), passphrase));
     } else {
+      const images = attachmentImages(row.metadata);
       messages.push({
         role: row.role,
         content: redactPassphrase(withImageNotes(row.content, row), passphrase),
+        ...(images.length > 0 ? { images } : {}),
         toolCallId: null,
         toolName: null,
         toolCalls: [],

@@ -44,6 +44,29 @@ import の各入口で旧 `summary` 行を削除し、手書きと外部サー�
 短い prefix、cache create の非成功応答、create 例外ではログを残して inline 通常呼び出しへ
 silent fallback します。実 API での token 判定・課金効果は未検証です。
 
+ただし明示的キャッシュ自体に対応しないモデルがあります。本体のモデル定義で
+`cache.explicit_supported: false` とされる Gemini 4 系がそれで、公式文書でも
+explicit caching（`caches.create` / `cached_content`）は非対応・implicit caching のみと
+明記されています（本体 `docs/intent/cache_lifecycle_control.md` §3.5）。Lite には
+モデル定義の受け口がないため、`gemini-4` 系のモデル ID では作成自体を試みず、
+暗黙キャッシュのみで送信します。加えて、create が「非対応」を示す応答
+（400 / 403 / 404 かつ本文に cachedContent を含む）で拒否されたモデルは
+セッション内では作成を再試行しません。作成をすり抜けて生成リクエストが
+キャッシュ参照を理由に拒否された場合は、一般的な一時エラーとして扱わず
+`CacheUnsupportedError` として専用のエラー表示（対応していないことと、
+設定で自動キャッシュをオフにする案内）を出します。
+
+### 画像添付
+
+入力欄から画像を最大4枚まで添付できます。添付は長辺 1568px へ縮小して
+ユーザーの発言の `metadata.attachments` に data URL で保存し、履歴表示と
+送信の両方に使います。送信時は `presentRows` が `ProviderMessage.images` へ
+復号し、Gemini は `inlineData`、Anthropic は base64 の image block、
+OpenAI Responses は `input_image`、Chat Completions は `image_url` で送ります。
+端末内モデル（LiteRT）はテキストのみのため、添付がある旨の注記に置き換えます。
+パック由来の画像（ZIP 内ファイル参照）は従来どおりテキスト注記のままです
+（バイト列を同期的に読めないため）。
+
 ### OpenAI Responses API
 
 公式 OpenAI は `/v1/responses` を使用し、OpenAI 互換 URL は互換性維持のため

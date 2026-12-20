@@ -4,6 +4,7 @@ import {
   withMemoryTools,
   type ChatMessage,
   type ConversationThread,
+  type ImageAttachment,
   type Persona,
   type ProviderConfig,
   type ToolCall,
@@ -151,6 +152,7 @@ export class ChatService {
     content: string,
     callbacks: ChatCallbacks = {},
     signal?: AbortSignal,
+    attachments?: ImageAttachment[],
   ): Promise<ChatMessage> {
     await this.assertNotImporting(persona.id);
     const now = Date.now();
@@ -163,6 +165,7 @@ export class ChatService {
         personaId: persona.id,
         role: "user",
         content: content.trim(),
+        ...(attachments && attachments.length > 0 ? { metadata: { attachments } } : {}),
         createdAt: now,
         pulseId,
       });

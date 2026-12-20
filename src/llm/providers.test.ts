@@ -3,7 +3,7 @@ import type { ProviderConfig } from "../domain";
 import { AnthropicProvider } from "./anthropic";
 import { GeminiProvider } from "./gemini";
 import { OpenAiProvider } from "./openai";
-import { ProviderHttpError, StructuredOutputRefusedError, type CompletionRequest, type ProviderEvent, type ProviderRequest } from "./types";
+import { CacheUnsupportedError, ProviderHttpError, StructuredOutputRefusedError, type CompletionRequest, type ProviderEvent, type ProviderRequest } from "./types";
 
 function config(kind: ProviderConfig["kind"]): ProviderConfig {
   return {
@@ -374,5 +374,145 @@ describe("provider transports", () => {
       },
     });
     expect(events).toContainEqual({ type: "usage", inputTokens: 42, outputTokens: 7, cachedTokens: 12 });
+  });
+});
+
+describe("Gemini explicit cache support", () => {
+  const sseHello = `data: {"candidates":[{"content":{"parts":[{"text":"hello"}]}}]}\n\n`;
+
+  it("never tries to create a cache for a Gemini 4 model, which is implicit-cache only", async () => {
+    const calls: string[] = [];
+    let generateBody: Record<string, unknown> | undefined;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.includes(":streamGenerateContent")) {
+        generateBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        return new Response(sseHello, { status: 200, headers: { "content-type": "text/event-stream" } });
+      }
+      return new Response("unexpected", { status: 500 });
+    }));
+    const provider = new GeminiProvider(config("gemini"));
+    const events = await collectEvents(provider.stream({
+      ...request([user("a".repeat(5000)), assistant("ok"), user("next")]),
+      model: "gemini-4-argon",
+    }));
+    expect(events).toContainEqual({ type: "text", text: "hello" });
+    expect(calls.some((url) => url.endsWith("/cachedContents"))).toBe(false);
+    expect(generateBody?.cachedContent).toBeUndefined();
+    expect(generateBody?.systemInstruction).toBeDefined();
+    expect(generateBody?.tools).toBeDefined();
+  });
+
+  it("names a refused cache reference instead of surfacing it as a generic failure", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/cachedContents")) return new Response(JSON.stringify({ name: "cachedContents/test" }), { status: 200 });
+      if (url.includes(":streamGenerateContent")) {
+        return new Response(JSON.stringify({ error: { code: 400, message: "CachedContent is not supported for this model", status: "INVALID_ARGUMENT" } }), { status: 400 });
+      }
+      return new Response(null, { status: 200 });
+    }));
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const provider = new GeminiProvider(config("gemini"));
+    const stream = provider.stream({
+      ...request([user("a".repeat(5000)), assistant("ok"), user("next")]),
+      model: "cache-refused-model",
+    });
+    await expect(collectEvents(stream)).rejects.toBeInstanceOf(CacheUnsupportedError);
+  });
+
+  it("stops attempting creation for a model that refused it, for the rest of the session", async () => {
+    let createCalls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/cachedContents")) {
+        createCalls += 1;
+        return new Response(JSON.stringify({ error: { code: 404, message: "cachedContents.create is not supported for this model", status: "NOT_FOUND" } }), { status: 404 });
+      }
+      if (url.includes(":streamGenerateContent")) {
+        return new Response(sseHello, { status: 200, headers: { "content-type": "text/event-stream" } });
+      }
+      return new Response("unexpected", { status: 500 });
+    }));
+    const provider = new GeminiProvider(config("gemini"));
+    const longRequest = {
+      ...request([user("a".repeat(5000)), assistant("ok"), user("next")]),
+      model: "learned-unsupported-model",
+    };
+    await collectEvents(provider.stream(longRequest));
+    await collectEvents(provider.stream(longRequest));
+    expect(createCalls).toBe(1);
+  });
+});
+
+describe("image attachments", () => {
+  const withImage = (content: string): ProviderRequest["messages"][number] => ({
+    role: "user",
+    content,
+    images: [{ mimeType: "image/png", data: "QUJD" }],
+    toolCallId: null,
+    toolName: null,
+    toolCalls: [],
+  });
+
+  it("sends inlineData parts to Gemini", async () => {
+    let captured: RequestInit | undefined;
+    vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      captured = init;
+      return new Response(`data: {"candidates":[{"content":{"parts":[{"text":"hello"}]}}]}\n\n`, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }));
+    const provider = new GeminiProvider({ ...config("gemini"), geminiAutoCache: false });
+    await collectEvents(provider.stream(request([withImage("見て")])));
+    const body = JSON.parse(String(captured?.body)) as { contents: Array<{ parts: Array<Record<string, unknown>> }> };
+    expect(body.contents.at(-1)?.parts).toEqual([
+      { text: "見て" },
+      { inlineData: { mimeType: "image/png", data: "QUJD" } },
+    ]);
+  });
+
+  it("sends image blocks to Anthropic", async () => {
+    let captured: RequestInit | undefined;
+    vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      captured = init;
+      return new Response(`data: {"type":"message_stop"}\n\n`, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }));
+    const provider = new AnthropicProvider(config("anthropic"));
+    await collectEvents(provider.stream(request([withImage("見て")])));
+    const body = JSON.parse(String(captured?.body)) as { messages: Array<{ content: unknown }> };
+    expect(body.messages.at(-1)?.content).toEqual([
+      { type: "text", text: "見て" },
+      { type: "image", source: { type: "base64", media_type: "image/png", data: "QUJD" } },
+    ]);
+  });
+
+  it("sends image_url parts to an OpenAI compatible server", async () => {
+    let captured: RequestInit | undefined;
+    vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      captured = init;
+      return new Response(`data: {"choices":[{"delta":{"content":"hello"}}]}\n\ndata: [DONE]\n\n`, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }));
+    const provider = new OpenAiProvider(config("openai-compatible"));
+    await collectEvents(provider.stream(request([withImage("見て")])));
+    const body = JSON.parse(String(captured?.body)) as { messages: Array<{ content: unknown }> };
+    expect(body.messages.at(-1)?.content).toEqual([
+      { type: "text", text: "見て" },
+      { type: "image_url", image_url: { url: "data:image/png;base64,QUJD" } },
+    ]);
+  });
+
+  it("sends input_image parts to the Responses API", async () => {
+    let captured: RequestInit | undefined;
+    vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      captured = init;
+      return new Response(`data: {"type":"response.completed","response":{"output":[],"usage":{"input_tokens":1,"output_tokens":1,"input_tokens_details":{"cached_tokens":0}}}}\n\n`, { status: 200, headers: { "content-type": "text/event-stream" } });
+    }));
+    const provider = new OpenAiProvider(config("openai"));
+    await collectEvents(provider.stream(request([withImage("見て")])));
+    const body = JSON.parse(String(captured?.body)) as { input: Array<{ content: unknown }> };
+    expect(body.input.at(-1)?.content).toEqual([
+      { type: "input_text", text: "見て" },
+      { type: "input_image", image_url: "data:image/png;base64,QUJD" },
+    ]);
   });
 });

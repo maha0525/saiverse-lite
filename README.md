@@ -30,9 +30,10 @@ pnpm build
 ## v1 の実装範囲
 
 - OpenAI、Anthropic、Gemini、OpenAI 互換 URL、Mock の BYOK プロバイダ
-- Gemini explicit cache の create → generate → delete と、短い入力・作成失敗時の通常呼び出し
+- Gemini explicit cache の create → generate → delete と、短い入力・作成失敗時の通常呼び出し。Gemini 4 系など明示的キャッシュ非対応のモデルでは作成を試みず、暗黙キャッシュのみで送信する
 - 複数ペルソナ、固定 system prompt、ペルソナ単位の固定ツール登録
 - ストリーミング会話、複数スレッド、選択式の会話一括削除、ユーザー・AI発言の編集と削除、回答再生成
+- 画像添付（最大4枚。長辺 1568px へ縮小し、ユーザーの発言に保存して各プロバイダの画像入力形式で送信）
 - 履歴永続化、手書き・インポート記憶の閲覧・追加・編集・削除
 - ChatGPT / Claude 公式エクスポートの JSON / ZIP インポート（会話・取り込み先ペルソナを選択可能）
 - SAIVerse 本体互換の会話・記憶エクスポート、ペルソナエクスポート、フルバックアップと復元

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ChatOperationError, presentChatError } from "./chatErrors";
-import { ProviderHttpError } from "./llm/types";
+import { CacheUnsupportedError, ProviderHttpError } from "./llm/types";
 
 describe("a turn that stayed in the history", () => {
   it("says so, instead of saying it was taken back", () => {
@@ -96,5 +96,25 @@ describe("chat error presentation", () => {
 
     expect(presentation.title).toBe("APIキーが受け付けられませんでした");
     expect(presentation.message).toContain("設定画面");
+  });
+});
+
+describe("a model that cannot take an explicit cache", () => {
+  it("names the capability mismatch and the setting that fixes it, not congestion", () => {
+    const cause = new ProviderHttpError(
+      "Google Gemini",
+      400,
+      JSON.stringify({ error: { code: 400, message: "CachedContent is not supported for this model", status: "INVALID_ARGUMENT" } }),
+      "gemini-4-argon",
+    );
+    const error = new ChatOperationError("send", new CacheUnsupportedError("Google Gemini", "gemini-4-argon", cause), true);
+
+    const presentation = presentChatError(error, "send");
+
+    expect(presentation.title).toBe("このモデルはキャッシュ機能に対応していません");
+    expect(presentation.message).toContain("モデル「gemini-4-argon」");
+    expect(presentation.message).toContain("Gemini 自動キャッシュ");
+    expect(presentation.message).toContain("混雑や一時的な障害ではありません");
+    expect(presentation.detail).toContain("CachedContent is not supported");
   });
 });

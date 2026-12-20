@@ -92,7 +92,7 @@ export function SettingsView(props: SettingsViewProps) {
                 <label className="field"><span>記憶の整理に使うモデル</span><input value={draft.lightModel ?? ""} onChange={(event) => setDraft({ ...draft, lightModel: event.target.value })} /><small>空なら会話のモデルを使います。</small></label>
               </>}
           {draft.kind === "litert-local" && !isWebGpuSupported() && <p className="field-warning">この端末またはブラウザは対応していません。会話を始めると失敗する可能性があります。</p>}
-          {draft.kind === "gemini" && <label className="toggle"><input type="checkbox" checked={draft.geminiAutoCache} onChange={(event) => setDraft({ ...draft, geminiAutoCache: event.target.checked })} /><span><strong>Gemini 自動キャッシュ</strong><small>create → generate → delete。短い入力は通常コールへ戻します。</small></span></label>}
+          {draft.kind === "gemini" && <label className="toggle"><input type="checkbox" checked={draft.geminiAutoCache} onChange={(event) => setDraft({ ...draft, geminiAutoCache: event.target.checked })} /><span><strong>Gemini 自動キャッシュ</strong><small>create → generate → delete。短い入力は通常コールへ戻します。Gemini 4系など明示的キャッシュ非対応のモデルでは自動で通常コールになります。</small></span></label>}
           {draft.kind === "anthropic" && <label className="field"><span>プロンプトキャッシュ</span><select value={draft.anthropicCacheTtl ?? "none"} onChange={(event) => setDraft({ ...draft, anthropicCacheTtl: event.target.value as AnthropicCacheTtl })}>
             <option value="none">なし (既定)</option>
             <option value="5m">5分キャッシュ — テンポよく話す人向け</option>

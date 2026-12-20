@@ -68,12 +68,16 @@ function readAsDataUrl(file: File): Promise<string> {
   });
 }
 
+// Formats every vision provider here accepts as-is. Anything else the browser
+// can decode (BMP, AVIF, ...) goes through the canvas path and becomes PNG.
+const INLINE_PASSTHROUGH_TYPES = new Set(["image/jpeg", "image/png", "image/gif", "image/webp"]);
+
 async function readImageFile(file: File): Promise<ImageAttachment | null> {
   if (!file.type.startsWith("image/")) return null;
   try {
     const bitmap = await createImageBitmap(file);
     const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(bitmap.width, bitmap.height));
-    if (scale >= 1 && file.size <= 1_500_000) {
+    if (scale >= 1 && file.size <= 1_500_000 && INLINE_PASSTHROUGH_TYPES.has(file.type)) {
       bitmap.close();
       return { dataUrl: await readAsDataUrl(file), mimeType: file.type, name: file.name };
     }

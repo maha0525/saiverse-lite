@@ -59,6 +59,19 @@ function AttachmentImage({ item, read }: { item: Record<string, unknown>; read(i
 export function MessageImages({ message, onReadImage }: { message: ChatMessage; onReadImage: ReadImage }) {
   const items = useRef(imageEntries(message.metadata)).current;
   const read = useRef((item: AttachmentItem) => onReadImage(message.personaId, item)).current;
-  if (items.length === 0) return null;
-  return <div className="message-images">{items.map((item) => <AttachmentImage key={String(item.uri ?? item.path)} item={item} read={read} />)}</div>;
+  const attachments = Array.isArray(message.metadata.attachments)
+    ? message.metadata.attachments.filter((item): item is { dataUrl: string; name?: unknown } =>
+      typeof item === "object" && item !== null && typeof (item as Record<string, unknown>).dataUrl === "string")
+    : [];
+  if (items.length === 0 && attachments.length === 0) return null;
+  return (
+    <div className="message-images">
+      {attachments.map((attachment, index) => (
+        <div className="message-image" key={`attachment-${index}`}>
+          <img src={attachment.dataUrl} alt={typeof attachment.name === "string" ? attachment.name : "添付画像"} />
+        </div>
+      ))}
+      {items.map((item) => <AttachmentImage key={String(item.uri ?? item.path)} item={item} read={read} />)}
+    </div>
+  );
 }

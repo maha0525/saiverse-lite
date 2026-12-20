@@ -146,6 +146,12 @@ textarea { resize: vertical; line-height: 1.6; }
 .composer textarea { max-height: 160px; min-height: 46px; border: 0; background: transparent; resize: none; }
 .composer textarea:focus { outline: none; }
 .send-button { height: 44px; min-width: 64px; border: 0; border-radius: 13px; background: var(--accent); color: #fff; font-weight: 800; }
+.attach-button { display: grid; place-items: center; width: 44px; height: 44px; flex: none; border: 0; border-radius: 13px; background: transparent; color: var(--muted); }
+.attach-button:disabled { opacity: .4; }
+.composer-attachments { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 2px 2px; }
+.composer-attachment { position: relative; display: inline-block; }
+.composer-attachment img { display: block; width: 56px; height: 56px; object-fit: cover; border: 1px solid var(--line); border-radius: 10px; }
+.composer-attachment .notice-close { position: absolute; top: -6px; right: -6px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; }
 
 .empty-state { min-height: 48vh; display: grid; place-content: center; justify-items: center; text-align: center; color: var(--muted); }
 .empty-state span { color: var(--accent); font-size: 11px; letter-spacing: .18em; }

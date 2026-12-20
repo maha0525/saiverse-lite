@@ -18,6 +18,7 @@ import {
   type AppSettings,
   type ChatMessage,
   type ConversationThread,
+  type ImageAttachment,
   type Persona,
   type PersonaSession,
   type ProviderConfig,
@@ -355,7 +356,7 @@ export default function App() {
     }
   };
 
-  const send = async (text: string): Promise<boolean> => {
+  const send = async (text: string, attachments?: ImageAttachment[]): Promise<boolean> => {
     if (!selectedPersona || !activeThread) return false;
     setSending(true);
     setStreamingText("");
@@ -376,7 +377,7 @@ export default function App() {
             }
           },
           onMetabolism: trackMetabolism(selectedPersona.id),
-        });
+        }, undefined, attachments);
       } catch (error) {
         console.error("[SAIVerse Lite][chat] send failed", error);
         setChatError(presentChatError(error, "send"));

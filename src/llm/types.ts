@@ -14,9 +14,28 @@ export interface ToolDefinition {
   inputSchema: JsonSchema;
 }
 
+/** One image attached to a message, as the raw base64 payload providers want. */
+export interface ProviderImage {
+  mimeType: string;
+  /** Base64 without the `data:` prefix. */
+  data: string;
+}
+
+export function providerImageFromDataUrl(dataUrl: string): ProviderImage | null {
+  const match = /^data:([^;,]+);base64,(.+)$/s.exec(dataUrl);
+  if (!match) return null;
+  return { mimeType: match[1]!, data: match[2]! };
+}
+
+export function providerImageDataUrl(image: ProviderImage): string {
+  return `data:${image.mimeType};base64,${image.data}`;
+}
+
 export interface ProviderMessage {
   role: "user" | "assistant" | "tool";
   content: string;
+  /** Images the user attached to this row. Providers without vision support ignore them. */
+  images?: ProviderImage[];
   toolCallId: string | null;
   toolName: ToolId | null;
   toolCalls: ToolCall[];
@@ -117,6 +136,24 @@ export class StructuredOutputRefusedError extends Error {
   constructor(override readonly cause: ProviderHttpError) {
     super(cause.message);
     this.name = "StructuredOutputRefusedError";
+  }
+}
+
+/**
+ * The model refused a request that named an explicit cache (`cachedContent`).
+ * Some models - the Gemini 4 series among them - support only the provider's
+ * implicit caching, so this is a capability mismatch, not a transient failure:
+ * retrying the same request cannot succeed, and the chat layer must say so
+ * instead of presenting the generic "temporary problem" message.
+ */
+export class CacheUnsupportedError extends Error {
+  constructor(
+    readonly provider: string,
+    readonly model: string | null,
+    override readonly cause: ProviderHttpError,
+  ) {
+    super(cause.message);
+    this.name = "CacheUnsupportedError";
   }
 }
 

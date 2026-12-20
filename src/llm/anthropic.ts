@@ -17,6 +17,19 @@ function anthropicMessages(messages: ProviderMessage[], memoryContext: string): 
         ],
       };
     }
+    const images = message.images ?? [];
+    if (images.length > 0) {
+      return {
+        role: message.role,
+        content: [
+          ...(message.content ? [{ type: "text", text: message.content }] : []),
+          ...images.map((image) => ({
+            type: "image",
+            source: { type: "base64", media_type: image.mimeType, data: image.data },
+          })),
+        ],
+      };
+    }
     return { role: message.role, content: message.content };
   });
   return memoryContext ? [{ role: "user", content: memoryContext }, ...converted] : converted;

@@ -1,8 +1,8 @@
-import { X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { Paperclip, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent } from "react";
 import type { ChatStatusTone } from "../chatService";
 import { isRegenerable, noticeSummary, rowDisplay } from "../conversationPage";
-import type { AppSettings, ChatMessage, ConversationThread, Persona } from "../domain";
+import type { AppSettings, ChatMessage, ConversationThread, ImageAttachment, Persona } from "../domain";
 import { formatLoadingElapsedMessage, type LiteRtEngineStatus } from "../llm/litertEngine";
 import { loadDraft, saveDraft } from "../onboarding";
 import { ImportResumePanel } from "./ImportResumePanel";
@@ -38,7 +38,7 @@ interface ChatViewProps {
   onSelectThread(id: string): void;
   onCreateThread(): void;
   onDeleteThreads(ids: string[]): Promise<boolean>;
-  onSend(text: string): Promise<boolean>;
+  onSend(text: string, attachments?: ImageAttachment[]): Promise<boolean>;
   onEdit(message: ChatMessage, content: string): Promise<boolean>;
   onReplyAgain(message: ChatMessage): Promise<void>;
   onDeleteMessage(message: ChatMessage): Promise<void>;
@@ -54,6 +54,46 @@ function time(value: number): string {
 }
 
 const EDITOR_MAX_ROWS = 14;
+
+const MAX_ATTACHMENTS = 4;
+/** Longest edge kept for an attached image; phone photos shrink to this before they are stored or sent. */
+const MAX_IMAGE_EDGE = 1568;
+
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error ?? new Error("画像を読み込めませんでした"));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function readImageFile(file: File): Promise<ImageAttachment | null> {
+  if (!file.type.startsWith("image/")) return null;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(bitmap.width, bitmap.height));
+    if (scale >= 1 && file.size <= 1_500_000) {
+      bitmap.close();
+      return { dataUrl: await readAsDataUrl(file), mimeType: file.type, name: file.name };
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) {
+      bitmap.close();
+      return null;
+    }
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const mimeType = file.type === "image/png" ? "image/png" : "image/jpeg";
+    return { dataUrl: canvas.toDataURL(mimeType, 0.85), mimeType, name: file.name };
+  } catch (error) {
+    console.warn("[SAIVerse Lite][chat] attachment could not be prepared", { name: file.name, error });
+    return null;
+  }
+}
 
 export function MessageEditor({ content, disabled, onSave, onCancel }: { content: string; disabled: boolean; onSave(content: string): Promise<boolean>; onCancel(): void }) {
   const [draft, setDraft] = useState(content);
@@ -123,6 +163,8 @@ export function MessageBubble({ message, persona, settings, disabled, replyDisab
 
 export function ChatView(props: ChatViewProps) {
   const [draft, setDraft] = useState("");
+  const [attachments, setAttachments] = useState<ImageAttachment[]>([]);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [threadManagerOpen, setThreadManagerOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -177,6 +219,7 @@ export function ChatView(props: ChatViewProps) {
   // 打ちかけの言葉をスレッドごとに端末へ自動保存 (事故で閉じても消えない)
   useEffect(() => {
     setDraft(props.activeThreadId ? loadDraft(`composer.${props.activeThreadId}`) : "");
+    setAttachments([]);
   }, [props.activeThreadId]);
   useEffect(() => {
     if (!props.activeThreadId) return;
@@ -184,18 +227,29 @@ export function ChatView(props: ChatViewProps) {
     return () => clearTimeout(timer);
   }, [draft, props.activeThreadId]);
 
+  const pickImages = async (event: ChangeEvent<HTMLInputElement>) => {
+    const files = [...(event.target.files ?? [])];
+    event.target.value = "";
+    if (files.length === 0) return;
+    const prepared = (await Promise.all(files.map(readImageFile))).filter((item): item is ImageAttachment => item !== null);
+    if (prepared.length > 0) setAttachments((current) => [...current, ...prepared].slice(0, MAX_ATTACHMENTS));
+  };
+
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
     const text = draft.trim();
     const threadId = props.activeThreadId;
-    if (!text || props.sending || !threadId) return;
+    if ((!text && attachments.length === 0) || props.sending || !threadId) return;
+    const sentAttachments = attachments;
     setDraft("");
+    setAttachments([]);
     saveDraft(`composer.${threadId}`, "");
-    const sent = await props.onSend(text);
+    const sent = await props.onSend(text, sentAttachments.length > 0 ? sentAttachments : undefined);
     if (!sent) {
       saveDraft(`composer.${threadId}`, text);
       if (activeThreadRef.current === threadId) {
         setDraft(text);
+        setAttachments(sentAttachments);
         requestAnimationFrame(() => composerRef.current?.focus());
       }
     }
@@ -281,7 +335,19 @@ export function ChatView(props: ChatViewProps) {
         <div className="conversation-actions">
           <button className="text-button" onClick={() => void props.onRegenerate()} disabled={props.sending || localModelLoading || !props.messages.some(isRegenerable)}>最後の返答を再生成</button>
         </div>
+        {attachments.length > 0 && (
+          <div className="composer-attachments">
+            {attachments.map((attachment, index) => (
+              <span className="composer-attachment" key={`${attachment.name}-${index}`}>
+                <img src={attachment.dataUrl} alt={attachment.name} />
+                <button type="button" className="notice-close" onClick={() => setAttachments((current) => current.filter((_, itemIndex) => itemIndex !== index))} aria-label={`${attachment.name}を取り除く`}><X size={13} /></button>
+              </span>
+            ))}
+          </div>
+        )}
         <form className="composer" onSubmit={(event) => void submit(event)}>
+          <input ref={fileInputRef} type="file" accept="image/*" multiple hidden onChange={(event) => void pickImages(event)} />
+          <button type="button" className="attach-button" onClick={() => fileInputRef.current?.click()} disabled={props.sending || localModelLoading || !props.activeThreadId || attachments.length >= MAX_ATTACHMENTS} aria-label="画像を添付"><Paperclip size={19} /></button>
           <textarea
             ref={composerRef}
             value={draft}
@@ -292,7 +358,7 @@ export function ChatView(props: ChatViewProps) {
             disabled={props.sending || localModelLoading || !props.activeThreadId}
             aria-label="メッセージ"
           />
-          <button className="send-button" disabled={!draft.trim() || props.sending || localModelLoading || !props.activeThreadId} aria-label="送信">送る</button>
+          <button className="send-button" disabled={(!draft.trim() && attachments.length === 0) || props.sending || localModelLoading || !props.activeThreadId} aria-label="送信">送る</button>
         </form>
       </footer>
       {threadManagerOpen && <ThreadManagerDialog threads={props.threads} busy={props.sending} onClose={() => setThreadManagerOpen(false)} onDelete={props.onDeleteThreads} />}

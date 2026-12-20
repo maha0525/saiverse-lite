@@ -43,6 +43,17 @@ export interface ToolCall {
   thoughtSignature?: string;
 }
 
+/**
+ * An image the user attached to a message in the composer. Stored on the user
+ * row's `metadata.attachments`; the data URL is the one copy, shown in the
+ * history and decoded again whenever the row is sent to a vision-capable model.
+ */
+export interface ImageAttachment {
+  dataUrl: string;
+  mimeType: string;
+  name: string;
+}
+
 /** Field names follow the body's `messages` row: docs/memory_core.md. Rows sort by (createdAt, seq, id). */
 export interface ChatMessage {
   id: string;

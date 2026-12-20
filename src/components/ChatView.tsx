@@ -231,7 +231,12 @@ export function ChatView(props: ChatViewProps) {
     const files = [...(event.target.files ?? [])];
     event.target.value = "";
     if (files.length === 0) return;
+    const threadId = props.activeThreadId;
     const prepared = (await Promise.all(files.map(readImageFile))).filter((item): item is ImageAttachment => item !== null);
+    // Decoding and resizing are async: if the user moved to another thread
+    // while they ran, the images belong to the conversation they were picked
+    // in. Dropping them here keeps one persona's images out of another's chat.
+    if (activeThreadRef.current !== threadId) return;
     if (prepared.length > 0) setAttachments((current) => [...current, ...prepared].slice(0, MAX_ATTACHMENTS));
   };
 

@@ -55,6 +55,16 @@ function time(value: number): string {
 
 const EDITOR_MAX_ROWS = 14;
 
+/** Return true when a composer keydown should send the message (Ctrl+Enter / Cmd+Enter, outside IME composition). */
+export function shouldSubmitOnKeyDown(event: {
+  key: string;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  nativeEvent: { isComposing: boolean };
+}): boolean {
+  return event.key === "Enter" && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing;
+}
+
 const MAX_ATTACHMENTS = 4;
 /** Longest edge kept for an attached image; phone photos shrink to this before they are stored or sent. */
 const MAX_IMAGE_EDGE = 1568;
@@ -269,7 +279,7 @@ export function ChatView(props: ChatViewProps) {
     }
   };
   const keyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Enter" && !event.shiftKey) {
+    if (shouldSubmitOnKeyDown(event)) {
       event.preventDefault();
       void submit();
     }
@@ -367,12 +377,13 @@ export function ChatView(props: ChatViewProps) {
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={keyDown}
+            enterKeyHint="enter"
             placeholder={`${props.persona.name}に話しかける`}
             rows={1}
             disabled={props.sending || localModelLoading || !props.activeThreadId}
             aria-label="メッセージ"
           />
-          <button className="send-button" disabled={(!draft.trim() && attachments.length === 0) || props.sending || localModelLoading || !props.activeThreadId} aria-label="送信">送る</button>
+          <button className="send-button" disabled={(!draft.trim() && attachments.length === 0) || props.sending || localModelLoading || !props.activeThreadId} aria-label="送信" aria-keyshortcuts="Control+Enter Meta+Enter">送る</button>
         </form>
       </footer>
       {threadManagerOpen && <ThreadManagerDialog threads={props.threads} busy={props.sending} onClose={() => setThreadManagerOpen(false)} onDelete={props.onDeleteThreads} />}
